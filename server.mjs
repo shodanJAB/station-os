@@ -1,0 +1,129 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const DATA_DIR = path.join(ROOT, 'data');
+const DB_FILE = path.join(DATA_DIR, 'station.json');
+const PORT = Number(process.env.PORT || 3030);
+const MODEL = process.env.OPENAI_MODEL || 'gpt-4.1';
+const CAP = 100;
+const PROFIT_TARGET = 1000;
+const API_KEY = process.env.OPENAI_API_KEY || '';
+const OWNER_PASSWORD = process.env.OWNER_PASSWORD || '';
+const SESSION_SECRET = process.env.SESSION_SECRET || '';
+const sessions = new Map();
+if(process.env.NODE_ENV==='production'&&(!OWNER_PASSWORD||!SESSION_SECRET||SESSION_SECRET.length<32))throw new Error('Production requires OWNER_PASSWORD and a SESSION_SECRET of at least 32 characters.');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const initial = () => ({
+  settings: { portfolioSlots: 3, capitalCap: CAP, monthlyProfitTarget: PROFIT_TARGET, requireOwnerApproval: true },
+  businesses: [], opportunities: [], activity: [
+    { id: randomUUID(), at: new Date().toISOString(), agent: 'ULTRON', message: 'Station boot sequence complete. Portfolio directive loaded: 3 businesses, £100 capital cap, £1,000 monthly operating-profit target.', type: 'system' }
+  ],
+  lastRun: null
+});
+function load() { try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { const s = initial(); save(s); return s; } }
+function save(s) { fs.writeFileSync(DB_FILE, JSON.stringify(s, null, 2)); }
+let state = load();
+const log = (agent, message, type='info') => { state.activity.unshift({id:randomUUID(),at:new Date().toISOString(),agent,message,type}); state.activity=state.activity.slice(0,100); };
+const send = (res, code, body) => { res.writeHead(code, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'}); res.end(JSON.stringify(body)); };
+function cookie(req,name){return (req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||'';}
+function validSession(req){const token=cookie(req,'station_session');const dot=token.lastIndexOf('.');if(dot<1)return false;const id=token.slice(0,dot),sig=token.slice(dot+1);const expected=createHmac('sha256',SESSION_SECRET).update(id).digest('hex');try{if(!timingSafeEqual(Buffer.from(sig),Buffer.from(expected)))return false;}catch{return false;}const exp=sessions.get(id);if(!exp||exp<Date.now()){sessions.delete(id);return false;}return true;}
+function secureCompare(a,b){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
+async function readBody(req) { let raw=''; for await (const c of req) raw += c; if(raw.length>1_000_000) throw new Error('Request too large'); return raw ? JSON.parse(raw) : {}; }
+async function askAgent(agent, instruction, input) {
+  if (!API_KEY) throw new Error('OPENAI_API_KEY is not configured.');
+  const response = await fetch('https://api.openai.com/v1/responses', {
+    method:'POST', headers:{'authorization':`Bearer ${API_KEY}`,'content-type':'application/json'},
+    body:JSON.stringify({model:MODEL, instructions:instruction, input:JSON.stringify(input), store:false})
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data?.error?.message || `Model request failed (${response.status})`);
+  const output = (data.output || []).flatMap(x => x.content || []).filter(x => x.type === 'output_text').map(x => x.text).join('\n');
+  if (!output) throw new Error(`${agent} returned no text.`);
+  return output;
+}
+function parseJson(text) {
+  const clean = text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+  const start=clean.indexOf('{'), end=clean.lastIndexOf('}');
+  if(start<0 || end<start) throw new Error('Agent response was not valid JSON.');
+  return JSON.parse(clean.slice(start,end+1));
+}
+function demoIdeas() {
+  return [
+    {name:'Local compliance reminder kit',model:'Digital templates + annual reminder subscription for a narrow UK trade niche',customer:'Small independent property maintenance firms',price:'£29 one-off + optional £9/month',startupCost:35,monthlyRevenue:1450,monthlyCosts:230,monthlyProfit:1220,acquisition:'Direct outreach to trade groups and useful free checklist SEO',evidence:'Hypothesis only: validate search demand and interview 10 target firms before spending.',risks:['Willingness to pay is unproven','Regulatory content must be checked by a qualified source'],score:76},
+    {name:'Specialist quote follow-up service',model:'Productised automated follow-up setup for one local service niche',customer:'Small installers who lose leads through slow follow-up',price:'£149 setup + £49/month',startupCost:70,monthlyRevenue:1470,monthlyCosts:320,monthlyProfit:1150,acquisition:'Personalised outreach and a demonstrable sample workflow',evidence:'Hypothesis only: prove response rate and retention with pilot customers.',risks:['Requires customer onboarding','Email/SMS costs and consent rules need validation'],score:72},
+    {name:'Niche printable operations pack',model:'Downloadable checklists, job sheets and calculators for one micro-industry',customer:'Owner-operated specialist service businesses',price:'£19–£39 per pack',startupCost:25,monthlyRevenue:1330,monthlyCosts:180,monthlyProfit:1150,acquisition:'Marketplace discovery plus targeted content and partnerships',evidence:'Hypothesis only: validate competitor sales signals and keyword demand.',risks:['Marketplace dependence','Copycat competition'],score:68}
+  ];
+}
+async function discover() {
+  log('SCOUT','Scanning for low-capital, repeatable business opportunities.');
+  let ideas;
+  if (API_KEY) {
+    const scout = await askAgent('SCOUT', `You are Scout, a rigorous UK micro-business opportunity researcher. Find exactly 8 distinct, ethical, legal, replicable business ideas that can be started for no more than £100 cash outlay. Avoid generic dropshipping, vague AI agencies, speculative claims and ideas requiring inventory, regulated advice or substantial ongoing labour. Target at least £1,000 monthly operating profit, but never imply this is guaranteed. Return ONLY JSON: {"opportunities":[{"name":"...","model":"...","customer":"...","price":"...","startupCost":number,"monthlyRevenue":number,"monthlyCosts":number,"monthlyProfit":number,"acquisition":"...","evidence":"...","risks":["..."],"score":number}]}. Mark every forecast as an assumption unless supported by verifiable evidence. Include a practical first validation test.`, {country:'United Kingdom',capitalCap:CAP,profitTarget:PROFIT_TARGET,portfolioSlots:3});
+    ideas = parseJson(scout).opportunities;
+    if (!Array.isArray(ideas) || ideas.length < 3) throw new Error('Scout did not return at least three opportunities.');
+    log('SCOUT',`Scout returned ${ideas.length} candidate opportunities.`,'success');
+    const review = await askAgent('ANALYST', `You are Analyst. Critically evaluate each candidate for a UK owner with a £100 maximum initial cash budget and a £1,000 monthly operating-profit target. Reject impossible or unsupported economics. Check whether startupCost is <=100 and monthlyProfit is a plausible operating-profit estimate after stated monthly costs. Penalise weak customer acquisition, unproven demand and hidden labour. Do not fabricate external evidence. Return ONLY JSON: {"ranked":[{...original fields...,"score":0-100,"decision":"advance|reject","validationPlan":["..."],"unitEconomics":"...","assumptionWarnings":["..."]}]}.`, {opportunities:ideas});
+    ideas = parseJson(review).ranked;
+    log('ANALYST','Commercial screening complete. Every figure remains a forecast until independently validated.','success');
+  } else {
+    ideas = demoIdeas().map(x=>({...x,decision:'advance',validationPlan:['Interview at least 10 target customers before building.','Verify competitor pricing and real demand using public sources.','Secure 2 paid pilot commitments before launch.'],unitEconomics:`Illustrative monthly operating profit: £${x.monthlyProfit}.`,assumptionWarnings:['DEMO DATA — not researched or verified','Revenue and costs are illustrative assumptions']}));
+    log('SCOUT','Demo candidates loaded. Configure an API key to run live research; these are not verified opportunities.','warning');
+    log('ANALYST','Demo screening shown for workflow testing only. No candidate is approved for launch.','warning');
+  }
+  const now = new Date().toISOString();
+  state.opportunities = ideas.map(x=>({id:randomUUID(),createdAt:now,status:'awaiting_review',...x}));
+  state.lastRun=now; save(state);
+  return state;
+}
+const mime = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml'};
+const server=http.createServer(async(req,res)=>{
+  try {
+    const url=new URL(req.url,'http://localhost');
+    if(req.method==='GET'&&url.pathname==='/healthz')return send(res,200,{status:'ok'});
+    if(req.method==='GET'&&url.pathname==='/login'){
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});return fs.createReadStream(path.join(PUBLIC,'login.html')).pipe(res);
+    }
+    if(OWNER_PASSWORD&&SESSION_SECRET){
+      if(req.method==='POST'&&url.pathname==='/api/login'){const body=await readBody(req);if(!secureCompare(String(body.password||''),OWNER_PASSWORD))return send(res,401,{error:'Incorrect owner password.'});const id=randomUUID(),exp=Date.now()+12*60*60*1000;sessions.set(id,exp);const sig=createHmac('sha256',SESSION_SECRET).update(id).digest('hex');res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','set-cookie':`station_session=${id}.${sig}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${process.env.NODE_ENV==='production'?'; Secure':''}`});return res.end(JSON.stringify({authenticated:true}));}
+      if(req.method==='POST'&&url.pathname==='/api/logout'){const id=cookie(req,'station_session').split('.')[0];sessions.delete(id);res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','set-cookie':'station_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return res.end('{}');}
+      if(url.pathname.startsWith('/api/')&&!validSession(req))return send(res,401,{error:'Owner sign-in required.'});
+      if(req.method==='POST'&&url.pathname.startsWith('/api/')&&req.headers.origin){const origin=new URL(req.headers.origin);if(origin.host!==req.headers.host)return send(res,403,{error:'Cross-origin request blocked.'});}
+    }
+    if(req.method==='GET' && url.pathname==='/api/state') return send(res,200,{...state,mode:API_KEY?'live-ai':'demo',model:API_KEY?MODEL:null});
+    if(req.method==='POST' && url.pathname==='/api/discover') {
+      if(state.opportunities.some(o=>o.status==='awaiting_review')) return send(res,409,{error:'Review or dismiss the current opportunity batch before starting another scan.'});
+      try { const s=await discover(); return send(res,200,{...s,mode:API_KEY?'live-ai':'demo'}); }
+      catch(e){log('ULTRON',`Discovery stopped: ${e.message}`,'error');save(state);return send(res,502,{error:e.message,state});}
+    }
+    if(req.method==='POST' && url.pathname.startsWith('/api/opportunities/')) {
+      const id=url.pathname.split('/').pop(); const body=await readBody(req); const item=state.opportunities.find(x=>x.id===id);
+      if(!item) return send(res,404,{error:'Opportunity not found.'});
+      if(body.action==='approve') {
+        if(item.status!=='awaiting_review') return send(res,409,{error:'Opportunity is no longer awaiting review.'});
+        if(Number(item.startupCost)>CAP) return send(res,400,{error:'This opportunity exceeds the £100 capital cap.'});
+        if(state.businesses.length>=3) return send(res,400,{error:'All three business portfolio slots are occupied.'});
+        item.status='approved'; item.approvedAt=new Date().toISOString();
+        const business={id:randomUUID(),opportunityId:item.id,name:item.name,status:'approved_to_build',capitalBudget:CAP,actualSpend:0,monthlyProfitTarget:PROFIT_TARGET,createdAt:new Date().toISOString(),notes:'Owner approved. Build plan not yet executed; no external services or spending have been authorised.'};
+        state.businesses.push(business); log('ULTRON',`Owner approval recorded for ${item.name}. Business slot reserved; no spending or public launch performed.`,'success'); save(state); return send(res,200,{item,business,state});
+      }
+      if(body.action==='reject'){item.status='rejected';item.rejectedAt=new Date().toISOString();log('ULTRON',`Owner rejected ${item.name}.`,'info');save(state);return send(res,200,{item,state});}
+      return send(res,400,{error:'Unknown action.'});
+    }
+    if(req.method==='POST' && url.pathname==='/api/brief') { log('ULTRON','Daily brief requested. Portfolio targets: 3 businesses, £100 maximum capital each, £1,000 monthly operating-profit target.','info');save(state);return send(res,200,{activity:state.activity.slice(0,8)}); }
+    if(req.method==='GET') {
+      const rel=decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname);
+      const file=path.normalize(path.join(PUBLIC,rel));
+      if(!file.startsWith(PUBLIC)) return send(res,403,{error:'Forbidden'});
+      if(!fs.existsSync(file)||!fs.statSync(file).isFile()) return send(res,404,{error:'Not found'});
+      res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);return;
+    }
+    send(res,404,{error:'Not found'});
+  } catch(e){send(res,500,{error:e.message});}
+});
+server.listen(PORT,()=>console.log(`Station OS listening on http://localhost:${PORT} (${API_KEY?'live AI':'demo'} mode)`));

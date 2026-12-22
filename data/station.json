@@ -1,0 +1,135 @@
+{
+  "settings": {
+    "portfolioSlots": 3,
+    "capitalCap": 100,
+    "monthlyProfitTarget": 1000,
+    "requireOwnerApproval": true
+  },
+  "businesses": [],
+  "opportunities": [
+    {
+      "id": "5f51b1da-c48f-4235-aa2c-367f637c5c66",
+      "createdAt": "2026-12-22T21:00:25.254Z",
+      "status": "awaiting_review",
+      "name": "Local compliance reminder kit",
+      "model": "Digital templates + annual reminder subscription for a narrow UK trade niche",
+      "customer": "Small independent property maintenance firms",
+      "price": "£29 one-off + optional £9/month",
+      "startupCost": 35,
+      "monthlyRevenue": 1450,
+      "monthlyCosts": 230,
+      "monthlyProfit": 1220,
+      "acquisition": "Direct outreach to trade groups and useful free checklist SEO",
+      "evidence": "Hypothesis only: validate search demand and interview 10 target firms before spending.",
+      "risks": [
+        "Willingness to pay is unproven",
+        "Regulatory content must be checked by a qualified source"
+      ],
+      "score": 76,
+      "decision": "advance",
+      "validationPlan": [
+        "Interview at least 10 target customers before building.",
+        "Verify competitor pricing and real demand using public sources.",
+        "Secure 2 paid pilot commitments before launch."
+      ],
+      "unitEconomics": "Illustrative monthly operating profit: £1220.",
+      "assumptionWarnings": [
+        "DEMO DATA — not researched or verified",
+        "Revenue and costs are illustrative assumptions"
+      ]
+    },
+    {
+      "id": "4c2f0e4f-0565-4e02-bdb4-d77a00a50795",
+      "createdAt": "2026-12-22T21:00:25.254Z",
+      "status": "awaiting_review",
+      "name": "Specialist quote follow-up service",
+      "model": "Productised automated follow-up setup for one local service niche",
+      "customer": "Small installers who lose leads through slow follow-up",
+      "price": "£149 setup + £49/month",
+      "startupCost": 70,
+      "monthlyRevenue": 1470,
+      "monthlyCosts": 320,
+      "monthlyProfit": 1150,
+      "acquisition": "Personalised outreach and a demonstrable sample workflow",
+      "evidence": "Hypothesis only: prove response rate and retention with pilot customers.",
+      "risks": [
+        "Requires customer onboarding",
+        "Email/SMS costs and consent rules need validation"
+      ],
+      "score": 72,
+      "decision": "advance",
+      "validationPlan": [
+        "Interview at least 10 target customers before building.",
+        "Verify competitor pricing and real demand using public sources.",
+        "Secure 2 paid pilot commitments before launch."
+      ],
+      "unitEconomics": "Illustrative monthly operating profit: £1150.",
+      "assumptionWarnings": [
+        "DEMO DATA — not researched or verified",
+        "Revenue and costs are illustrative assumptions"
+      ]
+    },
+    {
+      "id": "79871f9c-f963-4529-aefb-2e518ea83c8a",
+      "createdAt": "2026-12-22T21:00:25.254Z",
+      "status": "awaiting_review",
+      "name": "Niche printable operations pack",
+      "model": "Downloadable checklists, job sheets and calculators for one micro-industry",
+      "customer": "Owner-operated specialist service businesses",
+      "price": "£19–£39 per pack",
+      "startupCost": 25,
+      "monthlyRevenue": 1330,
+      "monthlyCosts": 180,
+      "monthlyProfit": 1150,
+      "acquisition": "Marketplace discovery plus targeted content and partnerships",
+      "evidence": "Hypothesis only: validate competitor sales signals and keyword demand.",
+      "risks": [
+        "Marketplace dependence",
+        "Copycat competition"
+      ],
+      "score": 68,
+      "decision": "advance",
+      "validationPlan": [
+        "Interview at least 10 target customers before building.",
+        "Verify competitor pricing and real demand using public sources.",
+        "Secure 2 paid pilot commitments before launch."
+      ],
+      "unitEconomics": "Illustrative monthly operating profit: £1150.",
+      "assumptionWarnings": [
+        "DEMO DATA — not researched or verified",
+        "Revenue and costs are illustrative assumptions"
+      ]
+    }
+  ],
+  "activity": [
+    {
+      "id": "6a1d5ead-7cdf-4b5d-924d-c2af5355f0d2",
+      "at": "2026-12-22T21:00:25.254Z",
+      "agent": "ANALYST",
+      "message": "Demo screening shown for workflow testing only. No candidate is approved for launch.",
+      "type": "warning"
+    },
+    {
+      "id": "f608d202-11df-4ba1-ab76-e63398fd52cd",
+      "at": "2026-12-22T21:00:25.254Z",
+      "agent": "SCOUT",
+      "message": "Demo candidates loaded. Configure an API key to run live research; these are not verified opportunities.",
+      "type": "warning"
+    },
+    {
+      "id": "a5ecbf25-9d59-4f73-af2c-225137e8ec47",
+      "at": "2026-12-22T21:00:25.254Z",
+      "agent": "SCOUT",
+      "message": "Scanning for low-capital, repeatable business opportunities.",
+      "type": "info"
+    },
+    {
+      "id": "0cf9db4d-d3f3-495e-ad8d-cf54b895f50d",
+      "at": "2026-12-22T21:00:24.293Z",
+      "agent": "ULTRON",
+      "message": "Station boot sequence complete. Portfolio directive loaded: 3 businesses, £100 capital cap, £1,000 monthly operating-profit target.",
+      "type": "system"
+    }
+  ],
+  "lastRun": "2026-12-22T21:00:25.254Z"
+}
