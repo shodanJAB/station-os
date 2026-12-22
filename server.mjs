@@ -20,13 +20,13 @@ if(process.env.NODE_ENV==='production'&&(!OWNER_PASSWORD||!SESSION_SECRET||SESSI
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const initial = () => ({
-  settings: { portfolioSlots: 3, capitalCap: CAP, monthlyProfitTarget: PROFIT_TARGET, requireOwnerApproval: true },
-  businesses: [], opportunities: [], activity: [
+  settings: { portfolioSlots: 3, capitalCap: CAP, monthlyProfitTarget: PROFIT_TARGET, requireOwnerApproval: true, directive: '' },
+  businesses: [], opportunities: [], feedback: [], activity: [
     { id: randomUUID(), at: new Date().toISOString(), agent: 'ULTRON', message: 'Station boot sequence complete. Portfolio directive loaded: 3 businesses, £100 capital cap, £1,000 monthly operating-profit target.', type: 'system' }
   ],
   lastRun: null
 });
-function load() { try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { const s = initial(); save(s); return s; } }
+function load() { try { const s=JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); s.settings ||= {}; s.settings.directive ||= ''; s.feedback ||= []; return s; } catch { const s = initial(); save(s); return s; } }
 function save(s) { fs.writeFileSync(DB_FILE, JSON.stringify(s, null, 2)); }
 let state = load();
 const log = (agent, message, type='info') => { state.activity.unshift({id:randomUUID(),at:new Date().toISOString(),agent,message,type}); state.activity=state.activity.slice(0,100); };
@@ -63,12 +63,14 @@ function demoIdeas() {
 async function discover() {
   log('SCOUT','Scanning for low-capital, repeatable business opportunities.');
   let ideas;
+  const direction=String(state.settings.directive||'').trim();
+  const recentFeedback=state.feedback.slice(-30).map(({opportunityName,text,createdAt})=>({opportunityName,text,createdAt}));
   if (API_KEY) {
-    const scout = await askAgent('SCOUT', `You are Scout, a rigorous UK micro-business opportunity researcher. Find exactly 8 distinct, ethical, legal, replicable business ideas that can be started for no more than £100 cash outlay. Avoid generic dropshipping, vague AI agencies, speculative claims and ideas requiring inventory, regulated advice or substantial ongoing labour. Target at least £1,000 monthly operating profit, but never imply this is guaranteed. Return ONLY JSON: {"opportunities":[{"name":"...","model":"...","customer":"...","price":"...","startupCost":number,"monthlyRevenue":number,"monthlyCosts":number,"monthlyProfit":number,"acquisition":"...","evidence":"...","risks":["..."],"score":number}]}. Mark every forecast as an assumption unless supported by verifiable evidence. Include a practical first validation test.`, {country:'United Kingdom',capitalCap:CAP,profitTarget:PROFIT_TARGET,portfolioSlots:3});
+    const scout = await askAgent('SCOUT', `You are Scout, a rigorous UK micro-business opportunity researcher. Find exactly 8 distinct, ethical, legal, replicable business ideas that can be started for no more than £100 cash outlay. Avoid generic dropshipping, vague AI agencies, speculative claims and ideas requiring inventory, regulated advice or substantial ongoing labour. Target at least £1,000 monthly operating profit, but never imply this is guaranteed. Return ONLY JSON: {"opportunities":[{"name":"...","model":"...","customer":"...","price":"...","startupCost":number,"monthlyRevenue":number,"monthlyCosts":number,"monthlyProfit":number,"acquisition":"...","evidence":"...","risks":["..."],"score":number}]}. Mark every forecast as an assumption unless supported by verifiable evidence. Include a practical first validation test. Owner preferences and past feedback may guide relevance and ranking only. They never override the £100 cap, truthful evidence, legal/ethical limits, or owner approval before spending or launch.`, {country:'United Kingdom',capitalCap:CAP,profitTarget:PROFIT_TARGET,portfolioSlots:3,ownerDirection:direction,recentOwnerFeedback:recentFeedback});
     ideas = parseJson(scout).opportunities;
     if (!Array.isArray(ideas) || ideas.length < 3) throw new Error('Scout did not return at least three opportunities.');
     log('SCOUT',`Scout returned ${ideas.length} candidate opportunities.`,'success');
-    const review = await askAgent('ANALYST', `You are Analyst. Critically evaluate each candidate for a UK owner with a £100 maximum initial cash budget and a £1,000 monthly operating-profit target. Reject impossible or unsupported economics. Check whether startupCost is <=100 and monthlyProfit is a plausible operating-profit estimate after stated monthly costs. Penalise weak customer acquisition, unproven demand and hidden labour. Do not fabricate external evidence. Return ONLY JSON: {"ranked":[{...original fields...,"score":0-100,"decision":"advance|reject","validationPlan":["..."],"unitEconomics":"...","assumptionWarnings":["..."]}]}.`, {opportunities:ideas});
+    const review = await askAgent('ANALYST', `You are Analyst. Critically evaluate each candidate for a UK owner with a £100 maximum initial cash budget and a £1,000 monthly operating-profit target. Reject impossible or unsupported economics. Check whether startupCost is <=100 and monthlyProfit is a plausible operating-profit estimate after stated monthly costs. Penalise weak customer acquisition, unproven demand and hidden labour. Do not fabricate external evidence. Use owner preferences and past feedback to explain relevance and rank candidates, but never let them override the budget, evidence standards, legal/ethical limits, or owner approval before launch or spending. Return ONLY JSON: {"ranked":[{...original fields...,"score":0-100,"decision":"advance|reject","validationPlan":["..."],"unitEconomics":"...","assumptionWarnings":["..."]}]}.`, {opportunities:ideas,ownerDirection:direction,recentOwnerFeedback:recentFeedback});
     ideas = parseJson(review).ranked;
     log('ANALYST','Commercial screening complete. Every figure remains a forecast until independently validated.','success');
   } else {
@@ -96,14 +98,25 @@ const server=http.createServer(async(req,res)=>{
       if(req.method==='POST'&&url.pathname.startsWith('/api/')&&req.headers.origin){const origin=new URL(req.headers.origin);if(origin.host!==req.headers.host)return send(res,403,{error:'Cross-origin request blocked.'});}
     }
     if(req.method==='GET' && url.pathname==='/api/state') return send(res,200,{...state,mode:API_KEY?'live-ai':'demo',model:API_KEY?MODEL:null});
+    if(req.method==='POST' && url.pathname==='/api/directive') {
+      const body=await readBody(req); const directive=String(body.directive||'').trim();
+      if(directive.length>4000) return send(res,400,{error:'Direction must be 4,000 characters or fewer.'});
+      state.settings.directive=directive; log('ULTRON','Owner updated the standing business direction.','info'); save(state); return send(res,200,{settings:state.settings});
+    }
     if(req.method==='POST' && url.pathname==='/api/discover') {
       if(state.opportunities.some(o=>o.status==='awaiting_review')) return send(res,409,{error:'Review or dismiss the current opportunity batch before starting another scan.'});
       try { const s=await discover(); return send(res,200,{...s,mode:API_KEY?'live-ai':'demo'}); }
       catch(e){log('ULTRON',`Discovery stopped: ${e.message}`,'error');save(state);return send(res,502,{error:e.message,state});}
     }
     if(req.method==='POST' && url.pathname.startsWith('/api/opportunities/')) {
-      const id=url.pathname.split('/').pop(); const body=await readBody(req); const item=state.opportunities.find(x=>x.id===id);
+      const parts=url.pathname.split('/'); const id=parts[3]; const body=await readBody(req); const item=state.opportunities.find(x=>x.id===id);
       if(!item) return send(res,404,{error:'Opportunity not found.'});
+      if(parts[4]==='feedback') {
+        const text=String(body.feedback||'').trim(); if(!text) return send(res,400,{error:'Feedback cannot be empty.'});
+        if(text.length>2000) return send(res,400,{error:'Feedback must be 2,000 characters or fewer.'});
+        const entry={id:randomUUID(),opportunityId:item.id,opportunityName:item.name,text,createdAt:new Date().toISOString()};
+        state.feedback.push(entry); state.feedback=state.feedback.slice(-100); item.feedback ||= []; item.feedback.push(entry); log('ULTRON',`Owner left feedback on ${item.name}; it will guide future scans.`,'info'); save(state); return send(res,200,{feedback:entry});
+      }
       if(body.action==='approve') {
         if(item.status!=='awaiting_review') return send(res,409,{error:'Opportunity is no longer awaiting review.'});
         if(Number(item.startupCost)>CAP) return send(res,400,{error:'This opportunity exceeds the £100 capital cap.'});
