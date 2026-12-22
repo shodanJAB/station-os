@@ -21,12 +21,12 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const initial = () => ({
   settings: { portfolioSlots: 3, capitalCap: CAP, monthlyProfitTarget: PROFIT_TARGET, requireOwnerApproval: true, directive: '' },
-  businesses: [], opportunities: [], feedback: [], jobs: [], activeJobId: null, activity: [
+  businesses: [], opportunities: [], archivedOpportunities: [], feedback: [], jobs: [], activeJobId: null, activity: [
     { id: randomUUID(), at: new Date().toISOString(), agent: 'ULTRON', message: 'Station boot sequence complete. Portfolio directive loaded: 3 businesses, £100 capital cap, £1,000 monthly operating-profit target.', type: 'system' }
   ],
   lastRun: null
 });
-function load() { try { const s=JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); s.settings ||= {}; s.settings.directive ||= ''; s.feedback ||= []; s.jobs ||= []; s.activeJobId ||= null; for(const job of s.jobs)if(['queued','running'].includes(job.status)){job.status='interrupted';job.stage='interrupted';job.error='The service restarted before this scan completed.';job.completedAt=new Date().toISOString();} s.activeJobId=null; save(s); return s; } catch { const s = initial(); save(s); return s; } }
+function load() { try { const s=JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); s.settings ||= {}; s.settings.directive ||= ''; s.feedback ||= []; s.archivedOpportunities ||= []; s.jobs ||= []; s.activeJobId ||= null; for(const job of s.jobs)if(['queued','running'].includes(job.status)){job.status='interrupted';job.stage='interrupted';job.error='The service restarted before this scan completed.';job.completedAt=new Date().toISOString();} s.activeJobId=null; save(s); return s; } catch { const s = initial(); save(s); return s; } }
 function save(s) { fs.writeFileSync(DB_FILE, JSON.stringify(s, null, 2)); }
 let state = load();
 const log = (agent, message, type='info') => { state.activity.unshift({id:randomUUID(),at:new Date().toISOString(),agent,message,type}); state.activity=state.activity.slice(0,100); };
@@ -105,7 +105,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST' && url.pathname==='/api/discover') {
       if(state.activeJobId) return send(res,409,{error:'A scan is already running.',job:state.jobs.find(j=>j.id===state.activeJobId)});
-      if(state.opportunities.some(o=>o.status==='awaiting_review')) return send(res,409,{error:'Review or dismiss the current opportunity batch before starting another scan.'});
+      if(state.opportunities.length){const previous=state.opportunities,archivedAt=new Date().toISOString();state.archivedOpportunities.push(...previous.map(o=>({...o,status:'archived',archivedAt})));state.opportunities=[];log('ULTRON',`Archived ${previous.length} previous candidates before a new scan.`,'info');}
       const job={id:randomUUID(),type:'opportunity_scan',status:'queued',stage:'queued',createdAt:new Date().toISOString(),completedAt:null,error:null};
       state.jobs.push(job);state.jobs=state.jobs.slice(-50);state.activeJobId=job.id;log('ULTRON','Opportunity scan queued by owner.','info');save(state);
       setImmediate(async()=>{job.status='running';job.stage='scout_and_analyst';job.startedAt=new Date().toISOString();log('ULTRON','Background scan started: Scout and Analyst are working.','info');save(state);try{await discover();job.status='succeeded';job.stage='complete';log('ULTRON','Background opportunity scan completed. Candidates are awaiting owner review.','success')}catch(e){job.status='failed';job.stage='failed';job.error=e.message;log('ULTRON',`Background scan stopped: ${e.message}`,'error')}finally{job.completedAt=new Date().toISOString();state.activeJobId=null;save(state)}});
