@@ -134,6 +134,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,202,{job});
     }
     if(req.method==='GET' && url.pathname.startsWith('/api/jobs/')) { const job=state.jobs.find(j=>j.id===url.pathname.split('/').pop());return job?send(res,200,{job}):send(res,404,{error:'Job not found.'}); }
+    if(req.method==='POST'&&url.pathname.startsWith('/api/businesses/')&&url.pathname.endsWith('/research')){const id=url.pathname.split('/')[3],business=state.businesses.find(b=>b.id===id);if(!business||business.status!=='approved_to_build')return send(res,404,{error:'Approved business not found.'});if(state.activeJobId)return send(res,409,{error:'Another agent job is already running. Wait for it to finish, then retry.'});business.validationStatus='queued';save(state);const job=startNightShift(false,[business.id]);return send(res,202,{job,business});}
     if(req.method==='POST' && url.pathname.startsWith('/api/opportunities/')) {
       const parts=url.pathname.split('/'); const id=parts[3]; const body=await readBody(req); const item=state.opportunities.find(x=>x.id===id);
       if(!item) return send(res,404,{error:'Opportunity not found.'});
