@@ -12,7 +12,7 @@ The archive is a local MVP. This folder now includes a container definition, a R
 ## Current limitations before production use
 
 - State is still a single JSON file on a mounted disk, not managed Postgres. The MVP is single-instance and does not provide database backups, transaction safety, or durable job orchestration.
-- Discovery is owner-triggered and runs as a persisted background job, with queued/running/completed/failed status. It is not a recurring autonomous schedule; a service restart marks an in-flight scan interrupted so it can be safely retried by the owner. The screen's character movement is illustrative. The MVP does not have live web research or evidence provenance.
+- Opportunity discovery is owner-triggered and runs as a persisted background job. Night Shift runs once nightly at its configured Europe/London time for owner-approved-to-build businesses, using OpenAI web search with at most three search tool calls per business. It stores a morning validation brief and source links. A restart marks an in-flight job interrupted; Night Shift does not repeat on the same London calendar date, avoiding duplicate calls. It does not spend, publish, contact customers or launch. The screen's character movement is illustrative.
 - The owner gate is a single shared password with in-memory sessions. It is suitable only as an initial private-access layer behind HTTPS, not multi-user identity or a full production authentication system. Restarting the service expires sessions.
 - There is no external business action connector. Spending and launch remain unavailable and require separate explicit owner approval in any future implementation.
 
