@@ -12,7 +12,7 @@ The archive is a local MVP. This folder now includes a container definition, a R
 ## Current limitations before production use
 
 - State is still a single JSON file on a mounted disk, not managed Postgres. The MVP is single-instance and does not provide database backups, transaction safety, or durable job orchestration.
-- Discovery is an on-demand request, not a background agent workforce. The screen's character movement is illustrative. The MVP does not have live web research or evidence provenance.
+- Discovery is owner-triggered and runs as a persisted background job, with queued/running/completed/failed status. It is not a recurring autonomous schedule; a service restart marks an in-flight scan interrupted so it can be safely retried by the owner. The screen's character movement is illustrative. The MVP does not have live web research or evidence provenance.
 - The owner gate is a single shared password with in-memory sessions. It is suitable only as an initial private-access layer behind HTTPS, not multi-user identity or a full production authentication system. Restarting the service expires sessions.
 - There is no external business action connector. Spending and launch remain unavailable and require separate explicit owner approval in any future implementation.
 
