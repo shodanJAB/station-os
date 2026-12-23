@@ -26,7 +26,8 @@ Open http://localhost:3030. If you omit the key, demo candidates are shown with 
 
 - Pixel-art station with selectable rooms and animated agent sprites.
 - Seven department roles: Ultron, Scout, Analyst, Builder, Maker, Growth and Operator.
-- Server-backed portfolio, opportunity queue and activity log persisted in `data/station.json`.
+- Server-backed portfolio, opportunity queue and activity log persisted in `data/station.json` with atomic snapshot replacement and owner-only file permissions where supported.
+- A persistent owner decision ledger records opportunity approvals/rejections, plan approvals, owner direction changes and automation schedule changes separately from the short activity feed.
 - Scout opportunity generation and Analyst screening using two separate model calls when configured.
 - Owner review, approve/reject controls and three-slot enforcement.
 - £100 startup-cap validation on approval.
@@ -34,7 +35,13 @@ Open http://localhost:3030. If you omit the key, demo candidates are shown with 
 
 ## Important limitations
 
-This is a first operational MVP, not a fully autonomous business operator. The current implementation does not browse the live web, verify market evidence, create websites, send outreach, process payments, fulfil orders or provide persistent background workers. Model-generated market assumptions must be independently checked. The `evidence` field is not proof. The interface's character movement is illustrative and is not a live trace of model execution.
+This is a business workflow app, not a general-purpose agent harness. It can browse for validation and keep a small portfolio workflow, but it does not create stores, publish products, process payments, fulfil orders, send outreach or provide a durable external job queue. Its JSON persistence and decision ledger are single-instance storage, not a transactional database, tamper-proof audit system or backup. An interrupted job is recorded as interrupted and is not automatically replayed. Model-generated market assumptions must be independently checked. The Operations Deck reflects recorded job state; it does not claim that standby agents are running or that work is occurring when no job is recorded.
+
+## Comparison with StarNet
+
+[StarNet](https://github.com/androoAGI/starnet) is a more capable general agent harness: it documents bounded concurrent agents, per-agent workspaces and permissions, persistent run and spend ledgers, scheduled routines, connectors, and reviewable away-actions. Station OS has a narrower business workflow and owner approval model, but does not yet provide those general harness capabilities. Its current advantage is its business-specific opportunity, validation, scorecard and owner-review flow. The atomic snapshot write above reduces the chance that an interrupted save corrupts the portfolio file; it does not replace a database, durable queue, backups or multi-worker coordination.
+
+The right improvement path is to bring over the operational ideas, not replace the business workflow: first move jobs and approvals into a durable database-backed queue with an append-only audit trail; then add scoped connector permissions and per-action spend ceilings; then add real commerce integrations that produce drafts first and require owner approval before publishing or spending. Keep the current 3-business limit, £100 initial cap, and £1,000/month ambition as hard product policy. Do not give an agent unrestricted account or payment access.
 
 To make this production-grade, add:
 

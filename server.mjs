@@ -21,15 +21,27 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const initial = () => ({
   settings: { portfolioSlots: 3, capitalCap: CAP, monthlyProfitTarget: PROFIT_TARGET, requireOwnerApproval: true, directive: '', nightShift: { enabled: true, hour: 2, minute: 0, lastRunDate: null } },
-  businesses: [], opportunities: [], archivedOpportunities: [], researchReports: [], feedback: [], jobs: [], activeJobId: null, activity: [
+  businesses: [], opportunities: [], archivedOpportunities: [], researchReports: [], feedback: [], jobs: [], auditEvents: [], activeJobId: null, activity: [
     { id: randomUUID(), at: new Date().toISOString(), agent: 'ULTRON', message: 'Station boot sequence complete. Portfolio directive loaded: 3 businesses, £100 capital cap, £1,000 monthly operating-profit target.', type: 'system' }
   ],
   lastRun: null
 });
-function load() { try { const s=JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); s.settings ||= {}; s.settings.directive ||= ''; s.settings.nightShift ||= {enabled:true,hour:2,minute:0,lastRunDate:null}; s.businesses ||= []; s.researchReports ||= []; s.feedback ||= []; s.archivedOpportunities ||= []; s.jobs ||= []; s.activeJobId ||= null; for(const job of s.jobs)if(['queued','running'].includes(job.status)){job.status='interrupted';job.stage='interrupted';job.error='The service restarted before this job completed.';job.completedAt=new Date().toISOString();for(const business of s.businesses.filter(b=>(job.businessIds||[]).includes(b.id))){if(job.type==='business_plan'&&!business.businessPlan)business.planStatus='plan_failed';else if(job.type==='build_pack'&&!business.buildPack)business.planStatus='build_failed';else if(job.type==='product_build'&&!business.productDraft)business.buildStatus='failed';else if(job.type==='night_shift'&&!s.researchReports.some(r=>r.businessId===business.id))business.validationStatus='research_failed';}} s.activeJobId=null; save(s); return s; } catch { const s = initial(); save(s); return s; } }
-function save(s) { fs.writeFileSync(DB_FILE, JSON.stringify(s, null, 2)); }
+function load() { try { const s=JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); s.settings ||= {}; s.settings.directive ||= ''; s.settings.nightShift ||= {enabled:true,hour:2,minute:0,lastRunDate:null}; s.businesses ||= []; s.researchReports ||= []; s.feedback ||= []; s.archivedOpportunities ||= []; s.jobs ||= []; s.auditEvents ||= []; s.activeJobId ||= null; for(const job of s.jobs)if(['queued','running'].includes(job.status)){job.status='interrupted';job.stage='interrupted';job.error='The service restarted before this job completed.';job.completedAt=new Date().toISOString();for(const business of s.businesses.filter(b=>(job.businessIds||[]).includes(b.id))){if(job.type==='business_plan'&&!business.businessPlan)business.planStatus='plan_failed';else if(job.type==='build_pack'&&!business.buildPack)business.planStatus='build_failed';else if(job.type==='product_build'&&!business.productDraft)business.buildStatus='failed';else if(job.type==='night_shift'&&!s.researchReports.some(r=>r.businessId===business.id))business.validationStatus='research_failed';}} s.activeJobId=null; save(s); return s; } catch { const s = initial(); save(s); return s; } }
+function save(s) {
+  // Keep the previous valid snapshot if the process stops halfway through a write.
+  // The temporary file lives beside the database so rename remains atomic on disk.
+  const temporaryFile = `${DB_FILE}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporaryFile, JSON.stringify(s, null, 2), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temporaryFile, DB_FILE);
+    try { fs.chmodSync(DB_FILE, 0o600); } catch { /* Some mounted filesystems ignore mode changes. */ }
+  } finally {
+    try { fs.rmSync(temporaryFile, { force: true }); } catch { /* Best-effort cleanup after a failed save. */ }
+  }
+}
 let state = load();
 const log = (agent, message, type='info') => { state.activity.unshift({id:randomUUID(),at:new Date().toISOString(),agent,message,type}); state.activity=state.activity.slice(0,100); };
+function audit(actor,event,payload={}){const entry={id:randomUUID(),at:new Date().toISOString(),actor,event,payload};state.auditEvents.push(entry);return entry;}
 const send = (res, code, body) => { res.writeHead(code, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'}); res.end(JSON.stringify(body)); };
 function cookie(req,name){return (req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||'';}
 function sessionSignature(id,expires){return createHmac('sha256',SESSION_SECRET).update(`${id}.${expires}`).digest('hex');}
@@ -106,7 +118,7 @@ async function discover() {
     log('ANALYST','Demo screening shown for workflow testing only. No candidate is approved for launch.','warning');
   }
   const now = new Date().toISOString();
-  state.opportunities = ideas.map(x=>({id:randomUUID(),createdAt:now,status:'awaiting_review',...x}));
+      state.opportunities = ideas.map(x=>({id:randomUUID(),createdAt:now,status:'awaiting_review',...x}));
   state.lastRun=now; save(state);
   return state;
 }
@@ -128,12 +140,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST' && url.pathname==='/api/directive') {
       const body=await readBody(req); const directive=String(body.directive||'').trim();
       if(directive.length>4000) return send(res,400,{error:'Direction must be 4,000 characters or fewer.'});
-      state.settings.directive=directive; log('ULTRON','Owner updated the standing business direction.','info'); save(state); return send(res,200,{settings:state.settings});
+      state.settings.directive=directive; audit('owner','business_direction_updated',{characters:directive.length}); log('ULTRON','Owner updated the standing business direction.','info'); save(state); return send(res,200,{settings:state.settings});
     }
     if(req.method==='POST' && url.pathname==='/api/night-shift') {
       const body=await readBody(req),time=String(body.time||'02:00'),match=/^(\d{2}):(\d{2})$/.exec(time);
       if(typeof body.enabled!=='boolean'||!match||Number(match[1])>23||Number(match[2])>59)return send(res,400,{error:'Choose whether Night Shift is enabled and a valid time.'});
-      state.settings.nightShift={...state.settings.nightShift,enabled:body.enabled,hour:Number(match[1]),minute:Number(match[2])};scheduleNightShift();log('ULTRON',`Night Shift ${body.enabled?'enabled':'paused'} for ${time} Europe/London.`,'info');save(state);return send(res,200,{nightShift:state.settings.nightShift,nextNightShiftAt});
+      state.settings.nightShift={...state.settings.nightShift,enabled:body.enabled,hour:Number(match[1]),minute:Number(match[2])};audit('owner','night_shift_schedule_updated',{enabled:body.enabled,time});scheduleNightShift();log('ULTRON',`Night Shift ${body.enabled?'enabled':'paused'} for ${time} Europe/London.`,'info');save(state);return send(res,200,{nightShift:state.settings.nightShift,nextNightShiftAt});
     }
     if(req.method==='POST' && url.pathname==='/api/discover') {
       if(state.activeJobId) return send(res,409,{error:'A scan is already running.',job:state.jobs.find(j=>j.id===state.activeJobId)});
@@ -145,7 +157,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname.startsWith('/api/jobs/')) { const job=state.jobs.find(j=>j.id===url.pathname.split('/').pop());return job?send(res,200,{job}):send(res,404,{error:'Job not found.'}); }
     if(req.method==='POST'&&url.pathname.startsWith('/api/businesses/')&&url.pathname.endsWith('/research')){const id=url.pathname.split('/')[3],business=state.businesses.find(b=>b.id===id);if(!business||business.status!=='approved_to_build')return send(res,404,{error:'Approved business not found.'});if(state.activeJobId)return send(res,409,{error:'Another agent job is already running. Wait for it to finish, then retry.'});business.validationStatus='queued';save(state);const job=startNightShift(false,[business.id]);return send(res,202,{job,business});}
-    if(req.method==='POST'&&url.pathname.startsWith('/api/businesses/')){const parts=url.pathname.split('/'),id=parts[3],business=state.businesses.find(b=>b.id===id);if(!business||business.status!=='approved_to_build')return send(res,404,{error:'Approved business not found.'});if(parts[4]==='score'&&parts.length===5){if(!latestBusinessReport(business))return send(res,409,{error:'Run validation research before scoring this business.'});try{return send(res,202,{job:queueBusinessTask('business_score',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='start'&&parts.length===5){if(business.planStatus!=='build_ready')return send(res,409,{error:'Approve a business plan and finish the Builder pack first.'});if(business.productDraft)return send(res,409,{error:'A concrete product draft already exists.'});try{return send(res,202,{job:queueBusinessTask('product_build',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts.length===5){if(business.planStatus==='awaiting_owner'||business.planStatus==='approved'||business.planStatus==='building'||business.planStatus==='build_ready')return send(res,409,{error:'A business plan already exists or is being prepared.'});if(!latestBusinessReport(business))return send(res,409,{error:'Run validation research before drafting the business plan.'});try{return send(res,202,{job:queueBusinessTask('business_plan',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts[5]==='approve'){if(business.planStatus!=='awaiting_owner'||!business.businessPlan)return send(res,409,{error:'There is no draft plan waiting for approval.'});if(state.activeJobId)return send(res,409,{error:'Another agent job is already running. Wait for it to finish before approving the build step.'});business.planStatus='approved';business.planApprovedAt=new Date().toISOString();log('ULTRON',`Owner approved the internal business plan for ${business.name}; Builder is preparing draft materials only.`,'success');try{return send(res,202,{job:queueBusinessTask('build_pack',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts[5]==='build'){if(!business.businessPlan||!['approved','build_failed'].includes(business.planStatus))return send(res,409,{error:'Approve a business plan before asking Builder to prepare drafts.'});try{return send(res,202,{job:queueBusinessTask('build_pack',business)});}catch(e){return send(res,409,{error:e.message});}}return send(res,404,{error:'Business action not found.'});}
+    if(req.method==='POST'&&url.pathname.startsWith('/api/businesses/')){const parts=url.pathname.split('/'),id=parts[3],business=state.businesses.find(b=>b.id===id);if(!business||business.status!=='approved_to_build')return send(res,404,{error:'Approved business not found.'});if(parts[4]==='score'&&parts.length===5){if(!latestBusinessReport(business))return send(res,409,{error:'Run validation research before scoring this business.'});try{return send(res,202,{job:queueBusinessTask('business_score',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='start'&&parts.length===5){if(business.planStatus!=='build_ready')return send(res,409,{error:'Approve a business plan and finish the Builder pack first.'});if(business.productDraft)return send(res,409,{error:'A concrete product draft already exists.'});try{return send(res,202,{job:queueBusinessTask('product_build',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts.length===5){if(business.planStatus==='awaiting_owner'||business.planStatus==='approved'||business.planStatus==='building'||business.planStatus==='build_ready')return send(res,409,{error:'A business plan already exists or is being prepared.'});if(!latestBusinessReport(business))return send(res,409,{error:'Run validation research before drafting the business plan.'});try{return send(res,202,{job:queueBusinessTask('business_plan',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts[5]==='approve'){if(business.planStatus!=='awaiting_owner'||!business.businessPlan)return send(res,409,{error:'There is no draft plan waiting for approval.'});if(state.activeJobId)return send(res,409,{error:'Another agent job is already running. Wait for it to finish before approving the build step.'});business.planStatus='approved';business.planApprovedAt=new Date().toISOString();audit('owner','internal_business_plan_approved',{businessId:business.id,name:business.name,spendAuthorised:false,launchAuthorised:false});log('ULTRON',`Owner approved the internal business plan for ${business.name}; Builder is preparing draft materials only.`,'success');try{return send(res,202,{job:queueBusinessTask('build_pack',business)});}catch(e){return send(res,409,{error:e.message});}}if(parts[4]==='plan'&&parts[5]==='build'){if(!business.businessPlan||!['approved','build_failed'].includes(business.planStatus))return send(res,409,{error:'Approve a business plan before asking Builder to prepare drafts.'});try{return send(res,202,{job:queueBusinessTask('build_pack',business)});}catch(e){return send(res,409,{error:e.message});}}return send(res,404,{error:'Business action not found.'});}
     if(req.method==='POST' && url.pathname.startsWith('/api/opportunities/')) {
       const parts=url.pathname.split('/'); const id=parts[3]; const body=await readBody(req); const item=state.opportunities.find(x=>x.id===id);
       if(!item) return send(res,404,{error:'Opportunity not found.'});
@@ -153,17 +165,17 @@ const server=http.createServer(async(req,res)=>{
         const text=String(body.feedback||'').trim(); if(!text) return send(res,400,{error:'Feedback cannot be empty.'});
         if(text.length>2000) return send(res,400,{error:'Feedback must be 2,000 characters or fewer.'});
         const entry={id:randomUUID(),opportunityId:item.id,opportunityName:item.name,text,createdAt:new Date().toISOString()};
-        state.feedback.push(entry); state.feedback=state.feedback.slice(-100); item.feedback ||= []; item.feedback.push(entry); log('ULTRON',`Owner left feedback on ${item.name}; it will guide future scans.`,'info'); save(state); return send(res,200,{feedback:entry});
+        state.feedback.push(entry); state.feedback=state.feedback.slice(-100); audit('owner','opportunity_feedback_submitted',{opportunityId:item.id,feedbackId:entry.id}); item.feedback ||= []; item.feedback.push(entry); log('ULTRON',`Owner left feedback on ${item.name}; it will guide future scans.`,'info'); save(state); return send(res,200,{feedback:entry});
       }
       if(body.action==='approve') {
         if(item.status!=='awaiting_review') return send(res,409,{error:'Opportunity is no longer awaiting review.'});
         if(Number(item.startupCost)>CAP) return send(res,400,{error:'This opportunity exceeds the £100 capital cap.'});
         if(state.businesses.length>=3) return send(res,400,{error:'All three business portfolio slots are occupied.'});
-        item.status='approved'; item.approvedAt=new Date().toISOString();
+        item.status='approved'; item.approvedAt=new Date().toISOString();audit('owner','opportunity_approved_for_internal_validation',{opportunityId:item.id,name:item.name,capitalCap:CAP,spendAuthorised:false,launchAuthorised:false});
         const business={id:randomUUID(),opportunityId:item.id,name:item.name,status:'approved_to_build',capitalBudget:CAP,actualSpend:0,monthlyProfitTarget:PROFIT_TARGET,createdAt:new Date().toISOString(),validationStatus:'queued',notes:'Owner approved for validation and build planning. Automated work is limited to internal AI research and draft plans; no external services, spending or launch have been authorised.'};
         state.businesses.push(business); log('ULTRON',`Owner approval recorded for ${item.name}. Internal validation research queued; no spending or public launch performed.`,'success'); save(state); const job=startNightShift(false,[business.id]); return send(res,200,{item,business,job,state});
       }
-      if(body.action==='reject'){item.status='rejected';item.rejectedAt=new Date().toISOString();log('ULTRON',`Owner rejected ${item.name}.`,'info');save(state);return send(res,200,{item,state});}
+      if(body.action==='reject'){item.status='rejected';item.rejectedAt=new Date().toISOString();audit('owner','opportunity_rejected',{opportunityId:item.id,name:item.name});log('ULTRON',`Owner rejected ${item.name}.`,'info');save(state);return send(res,200,{item,state});}
       return send(res,400,{error:'Unknown action.'});
     }
     if(req.method==='POST' && url.pathname==='/api/brief') { log('ULTRON','Daily brief requested. Portfolio targets: 3 businesses, £100 maximum capital each, £1,000 monthly operating-profit target.','info');save(state);return send(res,200,{activity:state.activity.slice(0,8)}); }
